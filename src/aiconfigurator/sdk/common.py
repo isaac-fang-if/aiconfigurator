@@ -336,6 +336,14 @@ SupportedSystems = {
     "b60",
 }
 
+XPU_SYSTEMS = {"b60"}
+
+
+def system_name_to_device(system_name: str | None) -> str:
+    """Map a system name to the corresponding device type."""
+    return "xpu" if system_name is not None and str(system_name).lower() in XPU_SYSTEMS else "cuda"
+
+
 """
 Model family for model definition
 """
@@ -591,6 +599,7 @@ class GEMMQuantMode(Enum):
     """
 
     float16 = QuantMapping(2, 1, "float16")  # w16a16
+    bfloat16 = QuantMapping(2, 1, "bfloat16")  # w16a16
     int8_wo = QuantMapping(1, 1, "int8_wo")  # w8a16
     int4_wo = QuantMapping(0.5, 1, "int4_wo")  # w4a16
     fp8 = QuantMapping(1, 2, "fp8")  # w8fp8
@@ -609,6 +618,7 @@ class MoEQuantMode(Enum):
     """
 
     float16 = QuantMapping(2, 1, "float16")  # w16a16
+    bfloat16 = QuantMapping(2, 1, "bfloat16")  # w16a16
     fp8 = QuantMapping(1, 2, "fp8")  # w8fp8
     int4_wo = QuantMapping(0.5, 1, "int4_wo")  # w4a16
     fp8_block = QuantMapping(1, 2, "fp8_block")  # specific for trtllm torch ds fp8
@@ -625,6 +635,7 @@ class FMHAQuantMode(Enum):
     """
 
     float16 = QuantMapping(2, 1, "float16")
+    bfloat16 = QuantMapping(2, 1, "bfloat16")
     fp8 = QuantMapping(1, 2, "fp8")
     fp8_block = QuantMapping(1, 2, "fp8_block")  # FIXME: specific for sglang wideep
 
@@ -635,6 +646,7 @@ class KVCacheQuantMode(Enum):
     """
 
     float16 = QuantMapping(2, 0, "float16")
+    bfloat16 = QuantMapping(2, 0, "bfloat16")
     int8 = QuantMapping(1, 0, "int8")
     fp8 = QuantMapping(1, 0, "fp8")
 
