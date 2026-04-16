@@ -15,6 +15,9 @@ import torch
 if _server_args_module._global_server_args is None:
     _mock_server_args = MagicMock()
     _mock_server_args.enable_deterministic_inference = False
+    _mock_server_args.enable_fused_moe_sum_all_reduce = (
+        False  # sglang >=0.5.10; prevents fused all-reduce in single-GPU benchmarks
+    )
     _server_args_module._global_server_args = _mock_server_args
 
 from sglang.srt.layers.moe.fused_moe_triton.fused_moe import fused_moe
@@ -94,9 +97,15 @@ def get_moe_test_cases():
             ):
                 continue
 
-            # nvfp4 fp4_quantize requires weight dims divisible by 16 after TP sharding
-            if moe_type == "nvfp4" and (common_moe_testcase.inter_size // common_moe_testcase.tp) % 16 != 0:
-                continue
+            if moe_type == "nvfp4":
+                shard_k = common_moe_testcase.inter_size // common_moe_testcase.tp
+                # fp4_quantize requires weight dims divisible by 16 after TP sharding.
+                # CuteDSL grouped GEMM additionally requires 16-byte contiguous alignment:
+                # for fp4 (4-bit), that's 32 elements (16 * 8 // 4 = 32).
+                # See: flashinfer/cute_dsl/blockscaled_gemm.py
+                #   Sm100BlockScaledPersistentDenseGemmKernel.is_valid_tensor_alignment()
+                if shard_k % 32 != 0:
+                    continue
 
             test_cases.append(
                 [
@@ -349,25 +358,40 @@ def benchmark(
     )
 
     if use_nvfp4:
-        # nvfp4 uses flashinfer cutedsl backend, which doesn't need triton configs
-        kernel_time, power_stats = benchmark_config(
-            None,
-            benchmark_num_tokens,
-            num_experts,
-            shard_intermediate_size,
-            hidden_size,
-            topk,
-            dtype,
-            use_fp8_w8a8,
-            use_int8_w8a8,
-            use_int8_w8a16,
-            use_nvfp4,
-            block_shape,
-            distributed=distributed,
-            power_law_alpha=power_law_alpha,
-            workloads=workloads,
-        )
-        return kernel_time, power_stats
+        # nvfp4 uses flashinfer cutedsl backend, which doesn't need triton configs.
+        # Catch TypeError from CuteDSL can_implement() for unsupported configs
+        # that slip past the test-case-generation filter. TypeError is a
+        # pre-execution check — it does NOT corrupt the GPU CUDA context, so
+        # re-raising as RuntimeError lets the worker continue to the next task.
+        # Note: DSLCudaRuntimeError (actual kernel crash) is NOT caught here
+        # because the CUDA context is already poisoned by the time Python
+        # receives the exception. That case is handled by collect.py's worker
+        # fatal-error detection.
+        try:
+            kernel_time, power_stats = benchmark_config(
+                None,
+                benchmark_num_tokens,
+                num_experts,
+                shard_intermediate_size,
+                hidden_size,
+                topk,
+                dtype,
+                use_fp8_w8a8,
+                use_int8_w8a8,
+                use_int8_w8a16,
+                use_nvfp4,
+                block_shape,
+                distributed=distributed,
+                power_law_alpha=power_law_alpha,
+                workloads=workloads,
+            )
+            return kernel_time, power_stats
+        except TypeError as e:
+            raise RuntimeError(
+                f"nvfp4 CuteDSL kernel does not support this config "
+                f"(num_experts={num_experts}, shard_intermediate_size={shard_intermediate_size}, "
+                f"hidden_size={hidden_size}): {e}"
+            ) from e
 
     dtype_str = get_config_dtype_str(
         dtype,
